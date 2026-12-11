@@ -32,13 +32,14 @@ public class StrmFileHelper
         try
         {
             // 1. Dateinamen bereinigen: Ungültige Zeichen für Dateinamen entfernen
-            var safeTitle = SanitizeFileName(title);
+            var safeTitle = NormalizeDashes(SanitizeFileName(title));
 
             // 2. Den vollständigen Pfad zur .strm-Datei erstellen
             var filepath = Path.Combine(outputDir, $"{safeTitle}.strm");
 
             // 3. Sicherstellen, dass das Verzeichnis existiert
             Directory.CreateDirectory(outputDir);
+            RemoveDashVariants(outputDir, safeTitle, ".strm");
 
             // 4. Datei schreiben: Inhalt ist nur die Video-URL
             File.WriteAllText(filepath, videoUrl);
@@ -62,10 +63,11 @@ public class StrmFileHelper
     {
         try
         {
-            var safeTitle = SanitizeFileName(title);
+            var safeTitle = NormalizeDashes(SanitizeFileName(title));
             var filepath = Path.Combine(outputDir, $"{safeTitle}.nfo");
 
             Directory.CreateDirectory(outputDir);
+            RemoveDashVariants(outputDir, safeTitle, ".nfo");
 
             // Einfache NFO-Struktur für Jellyfin
             var nfoContent = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
@@ -106,6 +108,42 @@ public class StrmFileHelper
         var invalid = new string(Path.GetInvalidFileNameChars()) + new string(Path.GetInvalidPathChars());
         var regex = new Regex($"[{Regex.Escape(invalid)}]");
         return regex.Replace(fileName, string.Empty).Trim();
+    }
+
+    /// <summary>
+    /// Ersetzt typografische Striche (Halbgeviert, Geviert, Minus usw.) durch einen normalen Bindestrich,
+    /// damit Titel, die sich in der Mediathek nur im Strich unterscheiden, dieselbe Datei ergeben.
+    /// </summary>
+    /// <param name="text">Der Text.</param>
+    /// <returns>Der Text mit normalen Bindestrichen.</returns>
+    public static string NormalizeDashes(string text)
+    {
+        return Regex.Replace(text, "[\u2010-\u2015\u2212]", "-");
+    }
+
+    /// <summary>
+    /// Löscht ältere Dateien, die sich vom Zielnamen nur durch typografische Striche unterscheiden
+    /// (z.B. "A – B.strm" neben "A - B.strm"), damit keine Doppelten in Jellyfin entstehen.
+    /// </summary>
+    private void RemoveDashVariants(string outputDir, string safeTitle, string extension)
+    {
+        try
+        {
+            foreach (var file in Directory.GetFiles(outputDir, "*" + extension))
+            {
+                var name = Path.GetFileNameWithoutExtension(file);
+                if (!string.Equals(name, safeTitle, StringComparison.Ordinal) &&
+                    string.Equals(NormalizeDashes(name), safeTitle, StringComparison.Ordinal))
+                {
+                    File.Delete(file);
+                    _logger.LogInformation("[CLEAN] Alte Strich-Variante gelöscht: {File}", Path.GetFileName(file));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[CLEAN] Konnte Strich-Varianten in {Directory} nicht prüfen", outputDir);
+        }
     }
 
     /// <summary>
