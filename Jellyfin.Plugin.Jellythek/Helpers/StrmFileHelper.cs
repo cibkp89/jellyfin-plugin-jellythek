@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
@@ -27,27 +28,45 @@ public class StrmFileHelper
     /// <param name="title">Der Titel (wird zum Dateinamen).</param>
     /// <param name="videoUrl">Die Video-URL (Inhalt der .strm-Datei).</param>
     /// <param name="outputDir">Das Zielverzeichnis.</param>
-    public void CreateStrmFile(string title, string videoUrl, string outputDir)
+    /// <returns>Der vollständige Pfad der .strm-Datei oder null bei Fehler.</returns>
+    public string? CreateStrmFile(string title, string videoUrl, string outputDir)
     {
         try
         {
             // 1. Dateinamen bereinigen: Ungültige Zeichen für Dateinamen entfernen
-            var safeTitle = SanitizeFileName(title);
+            var safeTitle = NormalizeDashes(SanitizeFileName(title));
 
             // 2. Den vollständigen Pfad zur .strm-Datei erstellen
             var filepath = Path.Combine(outputDir, $"{safeTitle}.strm");
 
             // 3. Sicherstellen, dass das Verzeichnis existiert
             Directory.CreateDirectory(outputDir);
+            RemoveDashVariants(outputDir, safeTitle, ".strm");
 
-            // 4. Datei schreiben: Inhalt ist nur die Video-URL
+            // 4. Nur schreiben, wenn die Datei neu ist oder sich die URL geändert hat.
+            //    Unveränderte Dateien bleiben unangetastet, damit Jellyfin sie nicht
+            //    erneut als "zuletzt hinzugefügt" einstuft.
+            if (File.Exists(filepath))
+            {
+                if (string.Equals(File.ReadAllText(filepath).Trim(), videoUrl.Trim(), StringComparison.Ordinal))
+                {
+                    _logger.LogDebug("[UNVERÄNDERT] {FileName}", Path.GetFileName(filepath));
+                    return filepath;
+                }
+
+                File.WriteAllText(filepath, videoUrl);
+                _logger.LogInformation("[AKTUALISIERT] Neue Video-URL: {FileName} in {Directory}", Path.GetFileName(filepath), outputDir);
+                return filepath;
+            }
+
             File.WriteAllText(filepath, videoUrl);
-
             _logger.LogInformation("[ERFOLG] Erstellt: {FileName} in {Directory}", Path.GetFileName(filepath), outputDir);
+            return filepath;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "[FEHLER] Konnte .strm-Datei nicht erstellen: {Title}", title);
+            return null;
         }
     }
 
@@ -62,10 +81,19 @@ public class StrmFileHelper
     {
         try
         {
-            var safeTitle = SanitizeFileName(title);
+            var safeTitle = NormalizeDashes(SanitizeFileName(title));
             var filepath = Path.Combine(outputDir, $"{safeTitle}.nfo");
 
             Directory.CreateDirectory(outputDir);
+            RemoveDashVariants(outputDir, safeTitle, ".nfo");
+
+            // Vorhandene .nfo nicht überschreiben: Jellyfin speichert dort eigene,
+            // ausführlichere Metadaten. Überschreiben löst sonst jede Nacht einen Refresh aus.
+            if (File.Exists(filepath))
+            {
+                _logger.LogDebug("[NFO] Vorhanden, bleibt unverändert: {FileName}", Path.GetFileName(filepath));
+                return;
+            }
 
             // Einfache NFO-Struktur für Jellyfin
             var nfoContent = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
@@ -106,6 +134,111 @@ public class StrmFileHelper
         var invalid = new string(Path.GetInvalidFileNameChars()) + new string(Path.GetInvalidPathChars());
         var regex = new Regex($"[{Regex.Escape(invalid)}]");
         return regex.Replace(fileName, string.Empty).Trim();
+    }
+
+    /// <summary>
+    /// Ersetzt typografische Striche (Halbgeviert, Geviert, Minus usw.) durch einen normalen Bindestrich,
+    /// damit Titel, die sich in der Mediathek nur im Strich unterscheiden, dieselbe Datei ergeben.
+    /// </summary>
+    /// <param name="text">Der Text.</param>
+    /// <returns>Der Text mit normalen Bindestrichen.</returns>
+    public static string NormalizeDashes(string text)
+    {
+        return Regex.Replace(text, "[\u2010-\u2015\u2212]", "-");
+    }
+
+    /// <summary>
+    /// Löscht ältere Dateien, die sich vom Zielnamen nur durch typografische Striche unterscheiden
+    /// (z.B. "A – B.strm" neben "A - B.strm"), damit keine Doppelten in Jellyfin entstehen.
+    /// </summary>
+    private void RemoveDashVariants(string outputDir, string safeTitle, string extension)
+    {
+        try
+        {
+            foreach (var file in Directory.GetFiles(outputDir, "*" + extension))
+            {
+                var name = Path.GetFileNameWithoutExtension(file);
+                if (!string.Equals(name, safeTitle, StringComparison.Ordinal) &&
+                    string.Equals(NormalizeDashes(name), safeTitle, StringComparison.Ordinal))
+                {
+                    File.Delete(file);
+                    _logger.LogInformation("[CLEAN] Alte Strich-Variante gelöscht: {File}", Path.GetFileName(file));
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[CLEAN] Konnte Strich-Varianten in {Directory} nicht prüfen", outputDir);
+        }
+    }
+
+    /// <summary>
+    /// Löscht .strm-Dateien (samt gleichnamiger .nfo), die nicht in <paramref name="keepStrmPaths"/> stehen,
+    /// also nicht mehr im Feed vorkamen. Andere Dateien (z.B. tvshow.nfo, Bilder) bleiben erhalten.
+    /// Leere Unterordner (z.B. Season-Ordner) werden entfernt.
+    /// </summary>
+    /// <param name="directory">Das Feed-Verzeichnis.</param>
+    /// <param name="keepStrmPaths">Vollständige Pfade der .strm-Dateien aus dem aktuellen Lauf.</param>
+    /// <returns>Anzahl gelöschter .strm-Dateien.</returns>
+    public int RemoveStaleFiles(string directory, ISet<string> keepStrmPaths)
+    {
+        if (!Directory.Exists(directory))
+        {
+            return 0;
+        }
+
+        int deleted = 0;
+        try
+        {
+            foreach (var strm in Directory.GetFiles(directory, "*.strm"))
+            {
+                if (keepStrmPaths.Contains(Path.GetFullPath(strm)))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    File.Delete(strm);
+                    var nfo = Path.ChangeExtension(strm, ".nfo");
+                    if (File.Exists(nfo))
+                    {
+                        File.Delete(nfo);
+                    }
+
+                    deleted++;
+                    _logger.LogInformation("[CLEAN] Nicht mehr im Feed, gelöscht: {File}", Path.GetFileName(strm));
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "[CLEAN] FEHLER beim Löschen von {File}", strm);
+                }
+            }
+
+            foreach (var subDir in Directory.GetDirectories(directory))
+            {
+                deleted += RemoveStaleFiles(subDir, keepStrmPaths);
+
+                if (Directory.GetFiles(subDir, "*.strm", SearchOption.AllDirectories).Length == 0)
+                {
+                    try
+                    {
+                        Directory.Delete(subDir, true);
+                        _logger.LogInformation("[CLEAN] Ordner ohne Folgen gelöscht: {Dir}", subDir);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "[CLEAN] FEHLER beim Löschen von Ordner {Dir}", subDir);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "[FEHLER] Konnte veraltete Dateien in {Directory} nicht bereinigen", directory);
+        }
+
+        return deleted;
     }
 
     /// <summary>

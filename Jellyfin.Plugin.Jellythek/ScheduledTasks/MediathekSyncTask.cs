@@ -117,15 +117,9 @@ public class MediathekSyncTask : IScheduledTask
         var feedBaseDir = GetFeedDirectory(baseOutputDir, feedConfig);
         _logger.LogInformation("  Zielverzeichnis: {Path}", feedBaseDir);
 
-        // Ordner bereinigen falls gewünscht - NUR FÜR SERIEN
-        // Bei Filmen wird CleanFolder ignoriert, da alle Filme im gemeinsamen /Filme/ Ordner liegen
-        if (feedConfig.CleanFolder && feedConfig.Type == "serie")
-        {
-            _logger.LogInformation("  Starte CleanDirectory für: {Path}", feedBaseDir);
-            strmHelper.CleanDirectory(feedBaseDir);
-            _logger.LogInformation("  CleanDirectory abgeschlossen");
-        }
-        else if (feedConfig.CleanFolder && feedConfig.Type == "film")
+        // CleanFolder wird erst NACH dem Sync ausgeführt (siehe unten) und löscht nur,
+        // was nicht mehr im Feed ist. Bei Filmen wird es ignoriert (gemeinsamer /Filme/ Ordner).
+        if (feedConfig.CleanFolder && feedConfig.Type == "film")
         {
             _logger.LogWarning(
                 "[INFO] CleanFolder ist für Film-Feed '{FeedName}' aktiviert, wird aber ignoriert. " +
@@ -148,6 +142,7 @@ public class MediathekSyncTask : IScheduledTask
 
         // Einträge verarbeiten
         int processedCount = 0;
+        var keepStrmPaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in entries)
         {
             if (cancellationToken.IsCancellationRequested)
@@ -155,17 +150,40 @@ public class MediathekSyncTask : IScheduledTask
                 break;
             }
 
-            ProcessEntry(entry, feedConfig, feedBaseDir, strmHelper, proxyUrlDe, proxyUrlAt, proxyUrlCh);
+            var strmPath = ProcessEntry(entry, feedConfig, feedBaseDir, strmHelper, proxyUrlDe, proxyUrlAt, proxyUrlCh);
+            if (strmPath != null)
+            {
+                keepStrmPaths.Add(Path.GetFullPath(strmPath));
+            }
+
             processedCount++;
         }
 
-        _logger.LogInformation("  Verarbeitung abgeschlossen: {Count} Dateien erstellt", processedCount);
+        _logger.LogInformation("  Verarbeitung abgeschlossen: {Count} Einträge verarbeitet", processedCount);
+
+        // Veraltete Folgen entfernen - NUR FÜR SERIEN mit CleanFolder.
+        // Sicherheitsnetz: Bei Abbruch, Feed-Fehler oder 0 übernommenen Einträgen wird nichts gelöscht.
+        if (feedConfig.CleanFolder && feedConfig.Type == "serie")
+        {
+            if (cancellationToken.IsCancellationRequested || keepStrmPaths.Count == 0)
+            {
+                _logger.LogWarning(
+                    "[CLEAN] Übersprungen für '{FeedName}': keine gültigen Einträge oder Abbruch - es wird nichts gelöscht.",
+                    feedConfig.Name);
+            }
+            else
+            {
+                var removed = strmHelper.RemoveStaleFiles(feedBaseDir, keepStrmPaths);
+                _logger.LogInformation("  Bereinigung: {Count} veraltete Folgen entfernt", removed);
+            }
+        }
     }
 
     /// <summary>
     /// Verarbeitet einen einzelnen Feed-Eintrag.
     /// </summary>
-    private void ProcessEntry(
+    /// <returns>Pfad der .strm-Datei, oder null wenn der Eintrag übersprungen wurde.</returns>
+    private string? ProcessEntry(
         FeedEntry entry,
         FeedConfig feedConfig,
         string feedBaseDir,
@@ -178,7 +196,7 @@ public class MediathekSyncTask : IScheduledTask
         if (ShouldExcludeEntry(entry.Title, feedConfig.Exclude))
         {
             _logger.LogInformation("[SKIP] Eintrag '{Title}' übersprungen (Ausschluss-Filter)", entry.Title);
-            return;
+            return null;
         }
 
         // Proxy anwenden falls konfiguriert
@@ -228,8 +246,9 @@ public class MediathekSyncTask : IScheduledTask
         }
 
         // .strm und .nfo Dateien erstellen
-        strmHelper.CreateStrmFile(finalTitle, finalVideoUrl, outputDir);
+        var strmPath = strmHelper.CreateStrmFile(finalTitle, finalVideoUrl, outputDir);
         strmHelper.CreateNfoFile(finalTitle, entry.Description, entry.PublishDate, outputDir);
+        return strmPath;
     }
 
     /// <summary>

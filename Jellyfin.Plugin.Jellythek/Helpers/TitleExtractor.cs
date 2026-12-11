@@ -100,6 +100,20 @@ public static class TitleExtractor
                 return;
             }
         }
+
+        // Muster 6: nur "(Y/Z)" ohne Staffelangabe (z.B. "Mix Tape (3/8)") -> Staffel 1, Episode Y
+        var matchParenOnly = Regex.Match(text, @"\(\s*(\d{1,3})\s*/\s*(\d{1,3})\s*\)");
+        if (matchParenOnly.Success)
+        {
+            if (int.TryParse(matchParenOnly.Groups[1].Value, out int e) &&
+                int.TryParse(matchParenOnly.Groups[2].Value, out int total) &&
+                e >= 1 && e <= total)
+            {
+                season = 1;
+                episode = e;
+                return;
+            }
+        }
     }
 
     /// <summary>
@@ -149,8 +163,11 @@ public static class TitleExtractor
                 baseTitle = Regex.Replace(
                     baseTitle, 
                     @"(?:Staffel|Season)\s+\d{1,2}\s*[-:]*\s*\(\s*\d{1,3}\s*/\s*\d{1,3}\s*\)", 
-                    string.Empty, 
+                    string.Empty,
                     RegexOptions.IgnoreCase);
+
+                // Muster 6: Entfernt: "(3/8)"
+                baseTitle = Regex.Replace(baseTitle, @"\(\s*\d{1,3}\s*/\s*\d{1,3}\s*\)", string.Empty);
 
                 // Entfernt Titel-Präfixe wie 'The Newsreader - ' selbst, falls nur Leerzeichen übrig sind
                 baseTitle = Regex.Replace(baseTitle, @"^\s*[-:]*\s*", string.Empty);
