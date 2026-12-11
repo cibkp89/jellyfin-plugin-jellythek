@@ -34,7 +34,7 @@ public class StrmFileHelper
         try
         {
             // 1. Dateinamen bereinigen: Ungültige Zeichen für Dateinamen entfernen
-            var safeTitle = NormalizeDashes(SanitizeFileName(title));
+            var safeTitle = GetSafeFileName(title);
 
             // 2. Den vollständigen Pfad zur .strm-Datei erstellen
             var filepath = Path.Combine(outputDir, $"{safeTitle}.strm");
@@ -81,7 +81,7 @@ public class StrmFileHelper
     {
         try
         {
-            var safeTitle = NormalizeDashes(SanitizeFileName(title));
+            var safeTitle = GetSafeFileName(title);
             var filepath = Path.Combine(outputDir, $"{safeTitle}.nfo");
 
             Directory.CreateDirectory(outputDir);
@@ -134,6 +134,16 @@ public class StrmFileHelper
         var invalid = new string(Path.GetInvalidFileNameChars()) + new string(Path.GetInvalidPathChars());
         var regex = new Regex($"[{Regex.Escape(invalid)}]");
         return regex.Replace(fileName, string.Empty).Trim();
+    }
+
+    /// <summary>
+    /// Liefert den Dateinamen (ohne Endung), unter dem ein Titel gespeichert wird.
+    /// </summary>
+    /// <param name="title">Der Titel.</param>
+    /// <returns>Bereinigter Dateiname mit vereinheitlichten Strichen.</returns>
+    public static string GetSafeFileName(string title)
+    {
+        return NormalizeDashes(SanitizeFileName(title));
     }
 
     /// <summary>

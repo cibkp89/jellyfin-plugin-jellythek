@@ -140,9 +140,9 @@ public class MediathekSyncTask : IScheduledTask
             _logger.LogInformation("  Nach MaxEntries-Filter: {Count} Einträge werden verarbeitet", entries.Count);
         }
 
-        // Einträge verarbeiten
+        // 1. Durchgang: Zieldatei für jeden Eintrag bestimmen (noch nichts schreiben)
         int processedCount = 0;
-        var keepStrmPaths = new HashSet<string>(StringComparer.Ordinal);
+        var planned = new List<PlannedFile>();
         foreach (var entry in entries)
         {
             if (cancellationToken.IsCancellationRequested)
@@ -150,13 +150,46 @@ public class MediathekSyncTask : IScheduledTask
                 break;
             }
 
-            var strmPath = ProcessEntry(entry, feedConfig, feedBaseDir, strmHelper, proxyUrlDe, proxyUrlAt, proxyUrlCh);
+            var plan = PrepareEntry(entry, feedConfig, feedBaseDir, proxyUrlDe, proxyUrlAt, proxyUrlCh);
+            if (plan != null)
+            {
+                planned.Add(plan);
+            }
+
+            processedCount++;
+        }
+
+        // 2. Durchgang: Landen mehrere Einträge in derselben Datei (z.B. Original und
+        //    Audiodeskription), gewinnt der kürzeste Originaltitel - also die Fassung ohne Zusätze.
+        //    So zeigt die Datei immer auf dieselbe Fassung und wird nicht jede Nacht umgeschrieben.
+        var keepStrmPaths = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var group in planned.GroupBy(p => p.StrmPath, StringComparer.Ordinal))
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+
+            var winner = group
+                .Select((p, index) => (p, index))
+                .OrderBy(x => x.p.Entry.Title.Length)
+                .ThenBy(x => x.index)
+                .First().p;
+
+            foreach (var loser in group.Where(p => !ReferenceEquals(p, winner)))
+            {
+                _logger.LogInformation(
+                    "[DUPLIKAT] '{Title}' übersprungen - gleiche Datei wie '{Winner}'",
+                    loser.Entry.Title,
+                    winner.Entry.Title);
+            }
+
+            var strmPath = strmHelper.CreateStrmFile(winner.FinalTitle, winner.VideoUrl, winner.OutputDir);
+            strmHelper.CreateNfoFile(winner.FinalTitle, winner.Entry.Description, winner.Entry.PublishDate, winner.OutputDir);
             if (strmPath != null)
             {
                 keepStrmPaths.Add(Path.GetFullPath(strmPath));
             }
-
-            processedCount++;
         }
 
         _logger.LogInformation("  Verarbeitung abgeschlossen: {Count} Einträge verarbeitet", processedCount);
@@ -180,14 +213,13 @@ public class MediathekSyncTask : IScheduledTask
     }
 
     /// <summary>
-    /// Verarbeitet einen einzelnen Feed-Eintrag.
+    /// Bestimmt Titel, Zielordner und Video-URL für einen Feed-Eintrag, ohne etwas zu schreiben.
     /// </summary>
-    /// <returns>Pfad der .strm-Datei, oder null wenn der Eintrag übersprungen wurde.</returns>
-    private string? ProcessEntry(
+    /// <returns>Die geplante Datei, oder null wenn der Eintrag übersprungen wurde.</returns>
+    private PlannedFile? PrepareEntry(
         FeedEntry entry,
         FeedConfig feedConfig,
         string feedBaseDir,
-        StrmFileHelper strmHelper,
         string proxyUrlDe,
         string proxyUrlAt,
         string proxyUrlCh)
@@ -246,10 +278,14 @@ public class MediathekSyncTask : IScheduledTask
         }
 
         // .strm und .nfo Dateien erstellen
-        var strmPath = strmHelper.CreateStrmFile(finalTitle, finalVideoUrl, outputDir);
-        strmHelper.CreateNfoFile(finalTitle, entry.Description, entry.PublishDate, outputDir);
-        return strmPath;
+        var strmPath = Path.GetFullPath(Path.Combine(outputDir, StrmFileHelper.GetSafeFileName(finalTitle) + ".strm"));
+        return new PlannedFile(entry, finalTitle, finalVideoUrl, outputDir, strmPath);
     }
+
+    /// <summary>
+    /// Eine geplante .strm-Datei aus einem Feed-Eintrag.
+    /// </summary>
+    private sealed record PlannedFile(FeedEntry Entry, string FinalTitle, string VideoUrl, string OutputDir, string StrmPath);
 
     /// <summary>
     /// Prüft ob ein Eintrag ausgeschlossen werden soll.
