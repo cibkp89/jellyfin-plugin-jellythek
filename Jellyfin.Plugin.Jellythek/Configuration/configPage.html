@@ -167,10 +167,12 @@
                             <div class="formRow">
                                 <label>
                                     <input type="checkbox" is="emby-checkbox" id="newCleanFolder" />
-                                    <span>Ordner vor Sync leeren (nur bei Serien)</span>
+                                    <span>Folgen entfernen, die nicht mehr im Feed sind (nur bei Serien)</span>
                                 </label>
                                 <div class="fieldDescription" style="margin-top: 5px; font-size: 90%; color: #999;">
-                                    Löscht alle Episoden vor dem Sync und erstellt sie neu. Sinnvoll in Kombination mit "Max. Einträge".<br>
+                                    Löscht nach dem Sync die Folgen, die nicht mehr im Feed stehen. Vorhandene Folgen bleiben unangetastet
+                                    (tauchen also nicht erneut unter „Zuletzt hinzugefügt“ auf). Liefert der Feed nichts, wird nichts gelöscht.
+                                    Sinnvoll in Kombination mit "Max. Einträge".<br>
                                     <strong>Hinweis:</strong> Diese Option funktioniert nur bei Serien. Bei Filmen wird sie ignoriert, 
                                     da alle Filme im gemeinsamen /Filme/ Ordner liegen und nicht gelöscht werden sollten.
                                 </div>

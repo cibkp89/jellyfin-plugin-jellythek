@@ -68,7 +68,7 @@ Erstelle einen neuen Feed mit folgenden Optionen:
 - Typ: Serie oder Film
 - Staffel/Episode extrahieren: Erkennt S01E05-Muster im Titel
 - Max. Einträge: Begrenzt die Anzahl der Einträge (z.B. nur die letzten 5)
-- Ordner vor Sync leeren: Löscht alte Einträge (nur bei Serien!)
+- Folgen entfernen, die nicht mehr im Feed sind: Löscht nach dem Sync nur veraltete Folgen, vorhandene bleiben unangetastet (nur bei Serien!)
 - Proxy: Wähle DE, AT oder CH Proxy
 - Ausschluss-Begriffe: Filter für unerwünschte Inhalte (z.B. "Audiodeskription")
 
