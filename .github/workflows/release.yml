@@ -1,0 +1,84 @@
+name: Release
+
+# Startet, sobald ein Tag wie v1.0.2 gepusht wird.
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Code auschecken (Tag)
+        uses: actions/checkout@v4
+
+      - name: .NET 9 einrichten
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Version aus Tag lesen
+        id: ver
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "zip=Jellyfin.Plugin.Jellythek-v${VERSION}.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Bauen und packen
+        run: |
+          chmod +x build.sh
+          ./build.sh "${{ steps.ver.outputs.version }}"
+          echo "MD5=$(cat release/${{ steps.ver.outputs.zip }}.md5)" >> "$GITHUB_ENV"
+
+      - name: GitHub-Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "release/${{ steps.ver.outputs.zip }}" \
+            --title "Jellythek $GITHUB_REF_NAME" \
+            --generate-notes
+
+      - name: main-Branch auschecken
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main-branch
+
+      - name: manifest.json aktualisieren und pushen
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          ZIP: ${{ steps.ver.outputs.zip }}
+          REPO: ${{ github.repository }}
+        working-directory: main-branch
+        run: |
+          python3 - <<'PY'
+          import json, os, datetime
+          v = os.environ["VERSION"]
+          full = v if v.count(".") == 3 else v + ".0"
+          with open("manifest.json", encoding="utf-8") as f:
+              data = json.load(f)
+          plugin = data[0]
+          versions = [x for x in plugin.get("versions", []) if x.get("version") != full]
+          versions.insert(0, {
+              "version": full,
+              "changelog": f"Version {v}",
+              "targetAbi": "10.11.0.0",
+              "sourceUrl": f"https://github.com/{os.environ['REPO']}/releases/download/v{v}/{os.environ['ZIP']}",
+              "checksum": os.environ["MD5"],
+              "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          })
+          plugin["versions"] = versions
+          with open("manifest.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2, ensure_ascii=False)
+              f.write("\n")
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add manifest.json
+          git commit -m "manifest: v${VERSION}"
+          git push origin main
