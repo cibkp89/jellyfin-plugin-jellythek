@@ -9,6 +9,14 @@
     "imageUrl": "https://github.com/ImLacy/Jellyfin-CustomLogo/blob/main/logo.png?raw=true",
     "versions": [
       {
+        "version": "1.0.2.0",
+        "changelog": "Version 1.0.2",
+        "targetAbi": "10.11.0.0",
+        "sourceUrl": "https://github.com/cibkp89/jellyfin-plugin-jellythek/releases/download/v1.0.2/Jellyfin.Plugin.Jellythek-v1.0.2.zip",
+        "checksum": "c275a0f8ee7fde32944be7f66d68593e",
+        "timestamp": "2026-12-11T14:59:46Z"
+      },
+      {
         "version": "1.0.1.0",
         "changelog": "Version 1.0.1 - Frischer Release-Test",
         "targetAbi": "10.11.0.0",
